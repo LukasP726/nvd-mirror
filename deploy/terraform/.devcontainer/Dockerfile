@@ -62,7 +62,7 @@ RUN set -eux; \
     python3 -m venv /opt/ansible-venv; \
     /opt/ansible-venv/bin/pip install --no-cache-dir ansible==9.2.0
 
-RUN apt-get -y install mc
+RUN apt-get -y install mc netcat-openbsd vim
 
 WORKDIR ${SRC_WORKDIR}
 # RUN git clone ${SRC_GITREPO}
