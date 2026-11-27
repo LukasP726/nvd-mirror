@@ -1,6 +1,4 @@
 FROM ubuntu:24.04
-LABEL maintainer="maxmilio@kiv.zcu.cz" \
-      org.opencontainers.image.source="https://github.com/maxotta/iac-dev-docker"
 
 ARG SRC_WORKDIR=/usr/src
 # ARG SRC_GITREPO
@@ -39,6 +37,21 @@ RUN wget -q "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/amd64/kubect
     rm /tmp/kubectl /tmp/kubectl.sha256
 
 RUN apt-get -y install terraform
+
+# Install AWS CLI v2
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
+        unzip; \
+    wget -q "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" \
+        -O /tmp/awscliv2.zip; \
+    unzip -q /tmp/awscliv2.zip -d /tmp; \
+    /tmp/aws/install; \
+    aws --version; \
+    rm -rf /tmp/aws /tmp/awscliv2.zip; \
+    apt-get purge -y unzip; \
+    apt-get autoremove -y; \
+    rm -rf /var/lib/apt/lists/*
 
 RUN set -eux; \
     apt-get update; \
