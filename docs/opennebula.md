@@ -379,7 +379,7 @@ Příklad konfigurace:
 
 ```ini
 [k3s_nodes]
-nvd-mirror ansible_host=<VM_PUBLIC_IP> ansible_user=root
+nvd-mirror ansible_host=147.228.121.68 ansible_user=root ansible_ssh_private_key_file=/var/iac-dev-container-data/id_ecdsa
 ```
 
 Hodnota `ansible_host` představuje IP adresu virtuálního stroje, zatímco `ansible_user` určuje uživatele použitý pro SSH připojení.
@@ -391,7 +391,7 @@ Pokud je SSH klíč uložen na standardním místě nebo je dostupný prostředn
 Přejdi do adresáře Ansible:
 
 ```bash
-cd deploy/ansible
+cd workspace/ansible
 ```
 
 Nejprve ověř, zda Ansible dokáže komunikovat se vzdáleným strojem:
@@ -573,10 +573,9 @@ storageClassName: local-path
 ```
 
 ---
-
 ## 7. Nasazení NVD Mirror do Kubernetes
 
-Po úspěšné instalaci k3s lze nasadit samotnou aplikaci.
+Po úspěšné instalaci k3s pomocí Ansible lze nasadit samotnou aplikaci. Kubernetes cluster běží na vzdálené OpenNebula VM, zatímco administrace clusteru a aplikace manifestů probíhá z Dev Containeru.
 
 Kubernetes manifesty jsou umístěny v:
 
@@ -609,7 +608,7 @@ PersistentVolumeClaim (PVC) představuje požadavek aplikace na persistentní ú
 
 NVD Mirror potřebuje ukládat stažené NVD feedy tak, aby nebyly ztraceny při restartu aplikačního podu.
 
-V k3s je pro tento účel použit `local-path` StorageClass.
+V k3s je pro tento účel použit `local-path` StorageClass, který je standardně dostupný po instalaci k3s.
 
 Je nutné počítat s tím, že se jedná o lokální úložiště jednoho virtuálního stroje. Nejde o replikované ani vysoce dostupné úložiště. Odstranění virtuálního stroje může znamenat také ztrátu dat uložených na jeho lokálním disku.
 
@@ -636,79 +635,162 @@ Service typu `ClusterIP` zpřístupňuje Nginx uvnitř Kubernetes clusteru na po
 
 Tím se odděluje identita aplikačního podu od způsobu, jakým k němu přistupují ostatní prostředky clusteru.
 
-### 7.6 Aplikace manifestů
+### 7.6 Konfigurace přístupu ke Kubernetes API
 
-Manifesty musí být dostupné na stroji, ze kterého se spouští `kubectl`.
+Kubernetes cluster běží na vzdálené OpenNebula VM, ale příkazy `kubectl` spouštíme z Dev Containeru. Pro komunikaci s API serverem je proto potřeba získat kubeconfig vytvořený při instalaci k3s.
 
-Pokud jsou v lokálním repozitáři, je potřeba je před aplikací zpřístupnit také na virtuálním stroji, případně použít jiný způsob vzdáleného přístupu ke Kubernetes API.
+Na virtuálním stroji se tento soubor nachází v:
 
-Na virtuálním stroji lze jednotlivé manifesty aplikovat například takto:
-
-```bash
-k3s kubectl apply -f namespace.yaml
-k3s kubectl apply -f pvc.yaml
-k3s kubectl apply -f configmap.yaml
-k3s kubectl apply -f deployment.yaml
-k3s kubectl apply -f service.yaml
+```text
+/etc/rancher/k3s/k3s.yaml
 ```
 
-Příkazy je potřeba spustit v adresáři obsahujícím manifesty.
+Výchozí konfigurace používá adresu `127.0.0.1:6443`, která je dostupná pouze z lokálního prostředí virtuálního stroje. Pro přístup z Dev Containeru je nutné použít veřejnou IP adresu VM.
+
+Nejdříve ověříme dostupnost Kubernetes API serveru z Dev Containeru:
+
+```bash
+nc -vz <VM_PUBLIC_IP> 6443
+```
+
+Například:
+
+```bash
+nc -vz 147.228.121.68 6443
+```
+
+Při úspěšném spojení by měl být port 6443 dostupný.
+
+Následně přeneseme kubeconfig z virtuálního stroje do persistentního Docker volume, které je připojeno do Dev Containeru:
+
+```bash
+scp -i /var/iac-dev-container-data/id_ecdsa \
+    root@<VM_PUBLIC_IP>:/etc/rancher/k3s/k3s.yaml \
+    /var/iac-dev-container-data/kubeconfig
+```
+
+Soubor obsahuje klientský certifikát a privátní klíč používaný pro autentizaci vůči Kubernetes API. Proto je nutné omezit jeho přístupová oprávnění:
+
+```bash
+chmod 600 /var/iac-dev-container-data/kubeconfig
+```
+
+Otevřeme soubor:
+
+```bash
+vim /var/iac-dev-container-data/kubeconfig
+```
+
+V konfiguraci najdeme položku:
+
+```yaml
+server: https://127.0.0.1:6443
+```
+
+A změníme ji tak, aby používala veřejnou IP adresu virtuálního stroje:
+
+```yaml
+server: https://<VM_PUBLIC_IP>:6443
+```
+
+Po úpravě lze ověřit správnost konfigurace:
+
+```bash
+grep 'server:' /var/iac-dev-container-data/kubeconfig
+```
+
+Nakonec ověříme komunikaci s Kubernetes API a funkčnost autentizace:
+
+```bash
+kubectl --kubeconfig=/var/iac-dev-container-data/kubeconfig get nodes
+```
+
+Výstup by měl obsahovat Kubernetes node ve stavu `Ready`.
+
+Kubeconfig je uložen v persistentním Docker volume, takže zůstane dostupný i po odstranění a opětovném vytvoření Dev Containeru. Soubor však nesmí být součástí Git repozitáře ani Docker image, protože obsahuje autentizační údaje s administrátorským přístupem ke clusteru.
+
+### 7.7 Aplikace manifestů
+
+Manifesty zůstávají v lokálním repozitáři a aplikují se přímo z Dev Containeru. Není tedy nutné je kopírovat na virtuální stroj.
+
+Nejprve vytvoříme namespace:
+
+```bash
+kubectl --kubeconfig=/var/iac-dev-container-data/kubeconfig \
+    apply -f deploy/kubernetes/namespace.yaml
+```
+
+V samostatném kroku následně aplikujeme zbývající manifesty:
+
+```bash
+kubectl --kubeconfig=/var/iac-dev-container-data/kubeconfig \
+    apply -f deploy/kubernetes/
+```
+
+Oddělení vytvoření namespace od ostatních manifestů zabraňuje tomu, aby Kubernetes API při jejich současném zpracování ještě neznalo nově vytvářený namespace.
 
 Po aplikaci manifestů Kubernetes vytvoří požadované prostředky a začne zajišťovat jejich požadovaný stav.
 
-### 7.7 Ověření nasazení
+### 7.8 Ověření nasazení
 
 Stav prostředků v namespace lze ověřit:
 
 ```bash
-k3s kubectl get all -n nvd-mirror
+kubectl --kubeconfig=/var/iac-dev-container-data/kubeconfig \
+    get all -n nvd-mirror
 ```
 
-Stav persistentního úložiště:
+Stav podů, persistentního úložiště a služby lze zobrazit společně:
 
 ```bash
-k3s kubectl get pvc -n nvd-mirror
+kubectl --kubeconfig=/var/iac-dev-container-data/kubeconfig \
+    get pods,pvc,svc -n nvd-mirror
 ```
+
+PersistentVolumeClaim by měl být ve stavu `Bound` a aplikační pod by měl postupně přejít do stavu `Running` se všemi kontejnery ve stavu `Ready`.
 
 Podrobnější informace o podu:
 
 ```bash
-k3s kubectl describe pods -n nvd-mirror
+kubectl --kubeconfig=/var/iac-dev-container-data/kubeconfig \
+    describe pods -n nvd-mirror
 ```
 
 Logy updateru:
 
 ```bash
-k3s kubectl logs -n nvd-mirror deployment/nvd-mirror -c updater
+kubectl --kubeconfig=/var/iac-dev-container-data/kubeconfig \
+    logs -n nvd-mirror deployment/nvd-mirror -c updater
 ```
 
 Logy Nginxu:
 
 ```bash
-k3s kubectl logs -n nvd-mirror deployment/nvd-mirror -c nginx
+kubectl --kubeconfig=/var/iac-dev-container-data/kubeconfig \
+    logs -n nvd-mirror deployment/nvd-mirror -c nginx
 ```
 
 Názvy kontejnerů musí odpovídat názvům definovaným v aktuálním Deployment manifestu.
-
 ---
 
 ## 8. Ověření dostupnosti NVD Mirror
 
 NVD Mirror zpřístupňuje stažené feedy prostřednictvím HTTP.
 
-Nginx běží uvnitř clusteru a Service typu `ClusterIP` není automaticky dostupná z externí sítě.
+Nginx běží uvnitř Kubernetes clusteru a Service typu `ClusterIP` není automaticky dostupná z externí sítě.
 
-Pro lokální testování lze využít Kubernetes port forwarding.
+Pro lokální testování využijeme Kubernetes port forwarding. Protože Kubernetes API spravujeme z Dev Containeru, spustíme port forwarding právě v něm.
 
-Na stroji, ze kterého je dostupný Kubernetes API server, spusť:
+V Dev Containeru spusť:
 
 ```bash
-k3s kubectl port-forward -n nvd-mirror service/nvd-mirror 8081:8080
+kubectl --kubeconfig=/var/iac-dev-container-data/kubeconfig \
+    port-forward -n nvd-mirror service/nvd-mirror 8081:8080
 ```
 
-Tím se lokální port 8081 přesměruje na port 8080 služby v clusteru.
+Tím se lokální port 8081 v Dev Containeru přesměruje na port 8080 služby v Kubernetes clusteru.
 
-Dostupnost feedu lze ověřit například:
+Příkaz zůstává aktivní a během testování musí běžet. V dalším terminálu Dev Containeru lze ověřit dostupnost feedu například:
 
 ```bash
 curl -I http://localhost:8081/nvdcve-2.0-2025.json.gz
@@ -717,6 +799,8 @@ curl -I http://localhost:8081/nvdcve-2.0-2025.json.gz
 Název feedu uprav podle požadovaného roku a aktuálního obsahu mirroru.
 
 Odpověď HTTP `200 OK` potvrzuje, že Nginx požadovaný soubor zpřístupnil.
+
+Port forwarding je určen pro lokální testování a neznamená veřejné zpřístupnění služby.
 
 ---
 
@@ -734,7 +818,17 @@ Dependency-Check je nástroj pro identifikaci známých zranitelností v použit
 
 V demonstračním projektu je použita závislost, která umožňuje ověřit detekci známé zranitelnosti.
 
-Po zpřístupnění mirroru lze z adresáře `demo` spustit:
+Před spuštěním Maven příkazů musí být aktivní port forwarding popsaný v předchozí kapitole.
+
+Pokud Maven spouštíme ve stejném Dev Containeru, ve kterém běží port forwarding, je mirror dostupný na:
+
+```text
+http://localhost:8081
+```
+
+Konkrétní URL mirroru musí odpovídat způsobu, jakým je aplikace zpřístupněna, a konfiguraci v `demo/pom.xml`.
+
+Z adresáře `demo` nejprve spusť validaci projektu:
 
 ```bash
 ./mvnw validate
@@ -752,18 +846,7 @@ A samotnou kontrolu závislostí:
 ./mvnw org.owasp:dependency-check-maven:13.0.0:check
 ```
 
-Na Windows lze použít:
-
-```powershell
-.\mvnw.cmd validate
-.\mvnw.cmd org.owasp:dependency-check-maven:13.0.0:update-only
-.\mvnw.cmd org.owasp:dependency-check-maven:13.0.0:check
-```
-
-Úspěšné dokončení kontroly potvrzuje, že Dependency-Check dokáže komunikovat s nakonfigurovaným NVD feed endpointem a využít data poskytovaná mirror serverem.
-
-Konkrétní URL mirroru musí odpovídat způsobu, jakým je aplikace zpřístupněna, a konfiguraci v `demo/pom.xml`.
-
+Výsledkem kontroly je report obsahující identifikované závislosti a případné známé zranitelnosti.
 ---
 
 ## 10. Správa a odstranění infrastruktury
