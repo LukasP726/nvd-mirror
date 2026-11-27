@@ -1,16 +1,20 @@
 version: "3"
 services:
   iac-dev-container:
+    image: iac-development-container:local
     build:
       context: .
       dockerfile: Dockerfile
-    image: iac-development-container:local
-    tty:  true
-    stdin_open: true
     volumes:
       - "iac-dev-container-data:/var/iac-dev-container-data"
+      - "iac-ssh-data:/root/.ssh"
       - "../..:/workspace"
+    tty: true
+    stdin_open: true
+
 volumes:
   iac-dev-container-data:
+    external: false
+  iac-ssh-data:
     external: false
 
