@@ -33,7 +33,7 @@ spec:
 
       containers:
         - name: updater
-          image: nvd-updater:1.0
+          image: ghcr.io/lukasp726/nvd-updater:1.0
           imagePullPolicy: IfNotPresent
 
           securityContext:
