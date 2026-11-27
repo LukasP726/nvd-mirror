@@ -35,20 +35,55 @@ nvd-mirror/
 │   └── compose.yaml
 │
 ├── deploy/
-│   └── kubernetes/
-│       ├── namespace.yaml
-│       ├── pvc.yaml
-│       ├── configmap.yaml
-│       ├── deployment.yaml
-│       └── service.yaml
+│   ├── ansible/
+│   │   ├── ansible.cfg
+│   │   ├── inventory/
+│   │   │   ├── hosts.ini
+│   │   │   └── aws.ini
+│   │   ├── playbooks/
+│   │   │   ├── connectivity.yaml
+│   │   │   └── site.yaml
+│   │   └── roles/
+│   │       ├── common/
+│   │       │   └── tasks/
+│   │       │       └── main.yaml
+│   │       └── k3s/
+│   │           ├── defaults/
+│   │           │   └── main.yaml
+│   │           └── tasks/
+│   │               └── main.yaml
+│   │
+│   ├── kubernetes/
+│   │   ├── namespace.yaml
+│   │   ├── pvc.yaml
+│   │   ├── configmap.yaml
+│   │   ├── deployment.yaml
+│   │   └── service.yaml
+│   │
+│   └── terraform/
+│       ├── .devcontainer/
+│       │   ├── Dockerfile
+│       │   ├── docker-compose.yml
+│       │   └── devcontainer.json
+│       │
+│       ├── aws/
+│       │   ├── terraform.tf
+│       │   ├── variables.tf
+│       │   ├── terraform.tfvars.example
+│       │   └── ...
+│       │
+│       └── opennebula/
+│           ├── terraform.tf
+│           ├── variables.tf
+│           ├── terraform.tfvars.example
+│           └── ...
 │
 ├── demo/
 │   ├── .mvn/
 │   │   └── wrapper/
 │   ├── mvnw
 │   ├── mvnw.cmd
-│   ├── pom.xml
-│   └── target/
+│   └── pom.xml
 │
 ├── docs/
 │   └── architecture.md
